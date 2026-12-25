@@ -48,9 +48,10 @@ impl<'s> ModuleInfo<'s> {
         }
     }
 
-    fn lines_data(&self, size: usize) -> &[u8] {
+    fn lines_data(&self, size: usize) -> Result<&[u8]> {
         let start = self.symbols_size;
-        &self.stream[start..start + size]
+        let end = start.checked_add(size).ok_or(Error::UnexpectedEof)?;
+        self.stream.get(start..end).ok_or(Error::UnexpectedEof)
     }
 
     /// Get an iterator over the all symbols in this module.
@@ -80,7 +81,7 @@ impl<'s> ModuleInfo<'s> {
         let inner = match self.lines_size {
             LinesSize::C11(_size) => return Err(Error::UnimplementedFeature("C11 line programs")),
             LinesSize::C13(size) => {
-                LineProgramInner::C13(c13::LineProgram::parse(self.lines_data(size))?)
+                LineProgramInner::C13(c13::LineProgram::parse(self.lines_data(size)?)?)
             }
         };
 
@@ -95,7 +96,7 @@ impl<'s> ModuleInfo<'s> {
         Ok(match self.lines_size {
             // C11 does not contain inlinee information.
             LinesSize::C11(_size) => Default::default(),
-            LinesSize::C13(size) => InlineeIterator::parse(self.lines_data(size))?,
+            LinesSize::C13(size) => InlineeIterator::parse(self.lines_data(size)?)?,
         })
     }
 
@@ -104,7 +105,7 @@ impl<'s> ModuleInfo<'s> {
         Ok(match self.lines_size {
             // C11 does not have cross module exports.
             LinesSize::C11(_size) => Default::default(),
-            LinesSize::C13(size) => CrossModuleExports::parse(self.lines_data(size))?,
+            LinesSize::C13(size) => CrossModuleExports::parse(self.lines_data(size)?)?,
         })
     }
 
@@ -113,7 +114,7 @@ impl<'s> ModuleInfo<'s> {
         Ok(match self.lines_size {
             // C11 does not have cross module imports.
             LinesSize::C11(_size) => Default::default(),
-            LinesSize::C13(size) => CrossModuleImports::parse(self.lines_data(size))?,
+            LinesSize::C13(size) => CrossModuleImports::parse(self.lines_data(size)?)?,
         })
     }
 }
@@ -355,4 +356,29 @@ pub enum CrossModuleExport {
     Type(Local<TypeIndex>, TypeIndex),
     /// A cross module export of an [`Id`](crate::Id).
     Id(Local<IdIndex>, IdIndex),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lines_data_rejects_out_of_bounds_sizes() {
+        let info = ModuleInfo {
+            stream: crate::msf::stream_for_test(&[0u8; 16]),
+            symbols_size: 4,
+            lines_size: LinesSize::C13(1179403879),
+        };
+        assert!(matches!(info.line_program(), Err(Error::UnexpectedEof)));
+        assert!(matches!(info.inlinees(), Err(Error::UnexpectedEof)));
+        assert!(info.exports().is_err());
+        assert!(info.imports().is_err());
+
+        let info = ModuleInfo {
+            stream: crate::msf::stream_for_test(&[0u8; 16]),
+            symbols_size: 4,
+            lines_size: LinesSize::C13(usize::MAX),
+        };
+        assert!(matches!(info.line_program(), Err(Error::UnexpectedEof)));
+    }
 }
