@@ -414,6 +414,22 @@ pub fn open_msf<'s, S: Source<'s> + 's>(mut source: S) -> Result<Box<dyn Msf<'s,
 }
 
 #[cfg(test)]
+pub(crate) fn stream_for_test(bytes: &[u8]) -> Stream<'static> {
+    #[derive(Debug)]
+    struct TestView(Vec<u8>);
+
+    impl SourceView<'static> for TestView {
+        fn as_slice(&self) -> &[u8] {
+            &self.0
+        }
+    }
+
+    Stream {
+        source_view: Box::new(TestView(bytes.to_vec())),
+    }
+}
+
+#[cfg(test)]
 mod tests {
     mod header {
         use crate::common::Error;
